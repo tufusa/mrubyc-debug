@@ -39,22 +39,40 @@ static int get_basename(char *filename, int filename_len, char **basename) {
   return filename_len - offset;
 }
 
-static int find_filename_idx(mrbc_vm *vm, char *filename, int filename_len) {
+static int search_matched_filename_idx(mrbc_vm *vm, char *filename, int filename_len) {
   char *basename = NULL;
   int basename_len = get_basename(filename, filename_len, &basename);
-  for(uint16_t idx = 0; idx < vm->debug_filenames_num; idx++) {
-    int len = strlen(vm->debug_filenames[idx]);
+  uint8_t *tbl = (uint8_t*)vm->debug_filenames_tbl;
+  
+  for(int idx = 0; idx < vm->debug_filenames_num; idx++) {
+    uint16_t len = bin_to_uint16(tbl); tbl += sizeof(uint16_t);
     char *bname = NULL;
-    int bname_len = get_basename(vm->debug_filenames[idx], len, &bname);
+    int bname_len = get_basename((char*)tbl, len, &bname);
 
     if(basename_len == bname_len && strncmp(basename, bname, basename_len) == 0) return idx;
+    tbl += len * sizeof(uint8_t);
   }
+
   return -1;
+}
+
+static void print_filename(mrbc_vm *vm, uint16_t idx) {
+  char *filename;
+  int len = find_filename(vm, idx, &filename);
+  mrbc_nprint(filename, len);
+}
+
+static void print_lvar_symbol(mrbc_vm *vm, uint16_t idx) {
+  char *symbol;
+  int len = find_lvar_symbol(vm, idx, &symbol);
+  mrbc_nprint(symbol, len);
 }
 
 static void print_breakpoint(const mrbc_debug_breakpoint *breakpoint, void *ctx) {
   mrbc_vm *vm = ctx;
-  mrbc_printf("#%d %s:%d\n", breakpoint->id, vm->debug_filenames[breakpoint->filename_idx], breakpoint->line);
+  mrbc_printf("#%d ", breakpoint->id);
+  print_filename(vm, breakpoint->filename_idx);
+  mrbc_printf(":%d\n", breakpoint->line);
 }
 
 static bool command_break(mrbc_vm *vm, char *args, int len) {
@@ -75,7 +93,7 @@ static bool command_break(mrbc_vm *vm, char *args, int len) {
   if(filename_len == -1) { // `break <line>`
     filename_idx = 0;
   } else { // `break <file>:<line>`
-    filename_idx = find_filename_idx(vm, args, filename_len);
+    filename_idx = search_matched_filename_idx(vm, args, filename_len);
     if(filename_idx == -1) return false;
 
     args += filename_len + 1;
@@ -88,7 +106,9 @@ static bool command_break(mrbc_vm *vm, char *args, int len) {
   const mrbc_debug_breakpoint *breakpoint = add_breakpoint((uint16_t)filename_idx, (uint16_t)line);
   if(breakpoint == NULL) return false;
 
-  mrbc_printf("Breakpoint %d added at %s:%d\n", breakpoint->id, vm->debug_filenames[breakpoint->filename_idx], breakpoint->line);
+  mrbc_printf("Breakpoint %d added at ", breakpoint->id);
+  print_filename(vm, breakpoint->filename_idx);
+  mrbc_printf(":%d\n", breakpoint->line);
 
   return true;
 }
@@ -107,19 +127,20 @@ static bool command_delete(mrbc_vm *vm, char *args, int len) {
 static bool command_info(mrbc_vm *vm, char *args, int len) {
   if(len != 0) return false;
 
+  uint8_t *sym_ids = (uint8_t*)vm->cur_irep->lvar_sym_ids;
   for(int i = 0; i < vm->cur_irep->nlocals - 1; i++) {
-    uint16_t id = vm->cur_irep->lvar_sym_ids[i];
+    uint16_t id = bin_to_uint16(sym_ids); sym_ids += sizeof(uint16_t);
     if(id == 0xFFFF) continue;
 
-    char *name = vm->lvar_symbols[id];
-    mrbc_printf("%s = ", name);
+    print_lvar_symbol(vm, id);
+    mrbc_print(" = ");
     mrbc_p_sub(&vm->cur_regs[i + 1]);
     mrbc_printf("\n");
   }
   return true;
 }
 
-static void trace_callinfo(mrbc_vm *vm, mrbc_callinfo *callinfo, int depth, void (*func)(int depth, const char *filename, int line)) {
+static void trace_callinfo(mrbc_vm *vm, mrbc_callinfo *callinfo, int depth, void (*func)(int depth, uint16_t filename_idx, int line, void *ctx), void *ctx) {
   if(callinfo == NULL) return;
 
   const mrbc_irep *irep = callinfo->cur_irep;
@@ -127,22 +148,25 @@ static void trace_callinfo(mrbc_vm *vm, mrbc_callinfo *callinfo, int depth, void
 
   // callinfo->infoはリターンアドレスなので1バイト戻す オペコードではない可能性が高いがpcの探索は範囲なので問題なし
   uint32_t pc = (callinfo->inst - 1) - irep->inst;
-  int line = debug_find_line(irep, pc);
-  uint16_t filename_idx = debug_find_filename_idx(irep, pc);
+  int line = find_line(irep, pc);
+  uint16_t filename_idx = find_filename_idx(irep, pc);
 
-  if(func) func(depth, vm->debug_filenames[filename_idx], line);
+  if(func) func(depth, filename_idx, line, ctx);
 
-  trace_callinfo(vm, callinfo->prev, depth + 1, func);
+  trace_callinfo(vm, callinfo->prev, depth + 1, func, ctx);
 }
 
-static void print_backtrace(int depth, const char *filename, int line) {
-  mrbc_printf("#%d %s:%d\n", depth, filename, line);
+static void print_backtrace(int depth, uint16_t filename_idx, int line, void *ctx) {
+  mrbc_vm *vm = ctx;
+  mrbc_printf("#%d ", depth);
+  print_filename(vm, filename_idx);
+  mrbc_printf(":%d\n", line);
 }
 
 static bool command_backtrace(mrbc_vm *vm, char *args, int len) {
   if(len != 0) return false;
 
-  trace_callinfo(vm, vm->callinfo_tail, 0, print_backtrace);
+  trace_callinfo(vm, vm->callinfo_tail, 0, print_backtrace, vm);
   return true;
 }
 

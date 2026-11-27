@@ -44,21 +44,29 @@ int trace_irep_tree(mrbc_irep* top) {
 static void debug_on_code_fetch(mrbc_vm *vm, const mrbc_irep *irep, const uint16_t pc) {
   if(!irep->debug_info) return;
 
-  int line = debug_find_line(vm->cur_irep, pc);
+  int line = find_line(vm->cur_irep, pc);
   if(prev_line == line) return;
 
-  uint16_t filename_idx = debug_find_filename_idx(irep, pc);
+  uint16_t filename_idx = find_filename_idx(irep, pc);
+  uint16_t filename_len = 0;
+  char *filename = NULL;
   int stop = false;
   if(prev_line == 0 || prev_resume_type == RESUME_TYPE_STEP) {
     stop = true;
-    mrbc_printf("Stop: %s:%d\n", vm->debug_filenames[filename_idx], line);
+    filename_len = find_filename(vm, filename_idx, &filename);
+    mrbc_print("Stop: ");
+    mrbc_nprint(filename, filename_len);
+    mrbc_printf(":%d\n", line);
   }
 
   if(prev_resume_type == RESUME_TYPE_CONTINUE) {
     const mrbc_debug_breakpoint *breakpoint = find_breakpoint(filename_idx, line);
     if(breakpoint) {
       stop = true;
-      mrbc_printf("Breakpoint %d: %s:%d\n", breakpoint->id, vm->debug_filenames[breakpoint->filename_idx], breakpoint->line);
+      filename_len = find_filename(vm, filename_idx, &filename);
+      mrbc_printf("Breakpoint %d: ", breakpoint->id);
+      mrbc_nprint(filename, filename_len);
+      mrbc_printf(":%d\n", breakpoint->line);
     }
   }
 
