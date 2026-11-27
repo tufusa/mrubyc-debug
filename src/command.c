@@ -166,7 +166,12 @@ static void print_backtrace(int depth, uint16_t filename_idx, int line, void *ct
 static bool command_backtrace(mrbc_vm *vm, char *args, int len) {
   if(len != 0) return false;
 
-  trace_callinfo(vm, vm->callinfo_tail, 0, print_backtrace, vm);
+  uint32_t pc = vm->inst - vm->cur_irep->inst;
+  int line = find_line(vm->cur_irep, pc);
+  uint16_t filename_idx = find_filename_idx(vm->cur_irep, pc);
+  print_backtrace(0, filename_idx, line, vm);
+
+  trace_callinfo(vm, vm->callinfo_tail, 1, print_backtrace, vm);
   return true;
 }
 
