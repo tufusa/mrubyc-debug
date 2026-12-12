@@ -22,7 +22,7 @@ static int parse_integer(char *integer, int len) {
   int res = 0;
   for(int i = len - 1; i >= 0; i--) {
     int digit = integer[i] - '0';
-    if(digit < 0 || 10 < digit) return -1;
+    if(digit < 0 || 9 < digit) return -1;
 
     res += digit * base;
     base *= 10;
